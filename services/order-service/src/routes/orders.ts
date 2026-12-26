@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Router } from "express";
-import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "../db/pool.js";
 import type { AuthenticatedRequest } from "../middleware/auth.js";
 
@@ -23,6 +23,41 @@ function isOrderItemInput(value: unknown): value is OrderItemInput {
 }
 
 const router = Router();
+
+router.get("/", async (request: AuthenticatedRequest, response) => {
+  const customerId = request.authUserId;
+  if (typeof customerId !== "string") {
+    response.status(401).json({ error: "Authentication is required." });
+    return;
+  }
+
+  try {
+    const [orders] = await pool.query<
+      Array<RowDataPacket & {
+        id: string;
+        status: string;
+        total_amount: string | number;
+        created_at: Date;
+        updated_at: Date;
+      }>
+    >(
+      "SELECT id, status, total_amount, created_at, updated_at FROM orders WHERE customerId = ? ORDER BY created_at DESC LIMIT 50",
+      [customerId],
+    );
+    response.json({
+      orders: orders.map((order) => ({
+        orderId: order.id,
+        status: order.status,
+        totalAmount: Number(order.total_amount),
+        createdAt: order.created_at,
+        updatedAt: order.updated_at,
+      })),
+    });
+  } catch (error) {
+    console.error("Failed to list customer orders:", error);
+    response.status(500).json({ error: "Failed to fetch orders." });
+  }
+});
 
 router.post("/create", async (request: AuthenticatedRequest, response) => {
   const customerId = request.authUserId;
@@ -136,6 +171,105 @@ router.post("/create", async (request: AuthenticatedRequest, response) => {
     response.status(500).json({ error: "Failed to create order." });
   } finally {
     connection.release();
+  }
+});
+
+router.post(
+  "/:orderId/retry-payment",
+  async (request: AuthenticatedRequest, response) => {
+    const customerId = request.authUserId;
+    const { orderId } = request.params;
+    if (typeof customerId !== "string" || typeof orderId !== "string") {
+      response.status(400).json({ error: "A valid order ID is required." });
+      return;
+    }
+
+    try {
+      const [update] = await pool.execute<ResultSetHeader>(
+        "UPDATE orders SET status = 'pending_payment' WHERE id = ? AND customerId = ? AND status = 'payment_failed'",
+        [orderId, customerId],
+      );
+      if (update.affectedRows === 1) {
+        response.json({ orderId, status: "pending_payment" });
+        return;
+      }
+
+      const [orders] = await pool.query<Array<RowDataPacket & { status: string }>>(
+        "SELECT status FROM orders WHERE id = ? AND customerId = ? LIMIT 1",
+        [orderId, customerId],
+      );
+      const current = orders[0];
+      if (!current) {
+        response.status(404).json({ error: "Order not found." });
+        return;
+      }
+      if (current.status === "pending_payment") {
+        response.json({ orderId, status: current.status });
+        return;
+      }
+      response.status(409).json({
+        error: `Order cannot retry payment while status is ${current.status}.`,
+      });
+    } catch (error) {
+      console.error("Failed to retry payment:", error);
+      response.status(500).json({ error: "Failed to retry payment." });
+    }
+  },
+);
+
+router.get("/:orderId", async (request: AuthenticatedRequest, response) => {
+  const customerId = request.authUserId;
+  const { orderId } = request.params;
+  if (typeof customerId !== "string" || typeof orderId !== "string") {
+    response.status(400).json({ error: "A valid order ID is required." });
+    return;
+  }
+
+  try {
+    const [orders] = await pool.query<
+      Array<RowDataPacket & {
+        id: string;
+        customerId: string;
+        status: string;
+        total_amount: string | number;
+        created_at: Date;
+        updated_at: Date;
+      }>
+    >(
+      "SELECT id, customerId, status, total_amount, created_at, updated_at FROM orders WHERE id = ? AND customerId = ? LIMIT 1",
+      [orderId, customerId],
+    );
+    const order = orders[0];
+    if (!order) {
+      response.status(404).json({ error: "Order not found." });
+      return;
+    }
+
+    const [items] = await pool.query<
+      Array<RowDataPacket & { id: string; sku: string; quantity: number; price: string | number }>
+    >(
+      "SELECT id, sku, quantity, price FROM order_items WHERE orderId = ?",
+      [orderId],
+    );
+    response.json({
+      order: {
+        orderId: order.id,
+        customerId: order.customerId,
+        status: order.status,
+        totalAmount: Number(order.total_amount),
+        items: items.map((item) => ({
+          id: item.id,
+          sku: item.sku,
+          quantity: item.quantity,
+          price: Number(item.price),
+        })),
+        createdAt: order.created_at,
+        updatedAt: order.updated_at,
+      },
+    });
+  } catch (error) {
+    console.error("Failed to fetch order:", error);
+    response.status(500).json({ error: "Failed to fetch order." });
   }
 });
 
