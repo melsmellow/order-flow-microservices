@@ -4,7 +4,8 @@ import {
   SendMessageCommand,
   SQSClient,
 } from "@aws-sdk/client-sqs";
-import type { RowDataPacket } from "mysql2";
+import { randomUUID } from "node:crypto";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { env } from "../config/env.js";
 import { pool } from "../db/pool.js";
 
@@ -32,6 +33,51 @@ type PaymentResult = {
 const sqs = new SQSClient({ region: env.awsRegion });
 const delay = (milliseconds: number) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function monitorUnsettleOrders(): Promise<void> {
+  while (true) {
+    try {
+      const [orders] = await pool.query<Array<RowDataPacket & { id: string }>>(
+        "SELECT id FROM orders WHERE status = 'pending_payment' AND updated_at < NOW() - INTERVAL 15 MINUTE",
+      );
+
+      for (const order of orders) {
+        const connection = await pool.getConnection();
+        try {
+          await connection.beginTransaction();
+          const [update] = await connection.execute<ResultSetHeader>(
+            "UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment' AND updated_at < NOW() - INTERVAL 15 MINUTE",
+            [order.id],
+          );
+
+          if (update.affectedRows === 1) {
+            const event = {
+              eventId: randomUUID(),
+              eventType: "InventoryReleaseRequested",
+              occurredAt: new Date().toISOString(),
+              orderId: order.id,
+            };
+            await connection.execute(
+              "INSERT INTO outbox_events (id, event_type, payload) VALUES (?, ?, ?)",
+              [event.eventId, event.eventType, JSON.stringify(event)],
+            );
+          }
+          await connection.commit();
+        } catch (error) {
+          await connection.rollback();
+          throw error;
+        } finally {
+          connection.release();
+        }
+      }
+
+      await delay(60000);
+    } catch (error) {
+      console.error("Failed to monitor unsettled orders:", error);
+      await delay(3000);
+    }
+  }
+}
 
 async function publishOutboxLoop(): Promise<void> {
   while (true) {
@@ -64,7 +110,9 @@ async function publishOutboxLoop(): Promise<void> {
   }
 }
 
-function isInventoryResult(value: unknown): value is InventoryReservationResult {
+function isInventoryResult(
+  value: unknown,
+): value is InventoryReservationResult {
   if (typeof value !== "object" || value === null) return false;
   const result = value as Record<string, unknown>;
   return (
@@ -85,7 +133,8 @@ function isPaymentResult(value: unknown): value is PaymentResult {
 }
 
 async function applyPaymentResult(result: PaymentResult): Promise<void> {
-  const orderStatus = result.status === "success" ? "confirmed" : "payment_failed";
+  const orderStatus =
+    result.status === "success" ? "confirmed" : "payment_failed";
   const [update] = await pool.execute(
     "UPDATE orders SET status = ? WHERE id = ? AND status = 'pending_payment'",
     [orderStatus, result.orderId],
@@ -110,17 +159,28 @@ async function applyInventoryResult(
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [orders] = await connection.query<RowDataPacket[]>(
-      "SELECT id FROM orders WHERE id = ? FOR UPDATE",
+    const [orders] = await connection.query<
+      Array<RowDataPacket & { id: string; status: string }>
+    >(
+      "SELECT id, status FROM orders WHERE id = ? FOR UPDATE",
       [result.orderId],
     );
     if (orders.length === 0) {
       throw new Error(`Order ${result.orderId} was not found`);
     }
+    if (orders[0].status !== "pending_inventory") {
+      await connection.commit();
+      return;
+    }
 
     if (result.status === "reserved") {
-      if (!Array.isArray(result.items) || typeof result.totalAmount !== "number") {
-        throw new Error(`Invalid reservation result for order ${result.orderId}`);
+      if (
+        !Array.isArray(result.items) ||
+        typeof result.totalAmount !== "number"
+      ) {
+        throw new Error(
+          `Invalid reservation result for order ${result.orderId}`,
+        );
       }
     }
 
@@ -130,7 +190,9 @@ async function applyInventoryResult(
         typeof item.sku !== "string" ||
         typeof item.price !== "string"
       ) {
-        throw new Error(`Invalid item in reservation result for order ${result.orderId}`);
+        throw new Error(
+          `Invalid item in reservation result for order ${result.orderId}`,
+        );
       }
 
       await connection.execute(
@@ -142,7 +204,9 @@ async function applyInventoryResult(
     if (result.status === "reserved") {
       const totalAmount = result.totalAmount;
       if (typeof totalAmount !== "number") {
-        throw new Error(`Invalid total in reservation result for order ${result.orderId}`);
+        throw new Error(
+          `Invalid total in reservation result for order ${result.orderId}`,
+        );
       }
       await connection.execute(
         "UPDATE orders SET status = ?, total_amount = ? WHERE id = ?",
@@ -203,4 +267,5 @@ async function consumeResultsLoop(): Promise<void> {
 export function startOrderEventWorkers(): void {
   void publishOutboxLoop();
   void consumeResultsLoop();
+  void monitorUnsettleOrders();
 }

@@ -9,7 +9,8 @@ export type Order = {
     | "pending_payment"
     | "confirmed"
     | "inventory_rejected"
-    | "payment_failed";
+    | "payment_failed"
+    | "cancelled";
   totalAmount: number;
 };
 

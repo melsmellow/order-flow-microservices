@@ -14,6 +14,11 @@ type OrderCreatedEvent = {
   items: Array<{ sku: string; quantity: number }>;
 };
 
+type InventoryReleaseRequested = {
+  eventType: "InventoryReleaseRequested";
+  orderId: string;
+};
+
 type InventoryRow = RowDataPacket & {
   id: string;
   sku: string;
@@ -54,6 +59,17 @@ function isOrderCreatedEvent(value: unknown): value is OrderCreatedEvent {
         Number.isSafeInteger(item.quantity) &&
         item.quantity > 0,
     )
+  );
+}
+
+function isInventoryReleaseRequested(
+  value: unknown,
+): value is InventoryReleaseRequested {
+  if (typeof value !== "object" || value === null) return false;
+  const event = value as Record<string, unknown>;
+  return (
+    event.eventType === "InventoryReleaseRequested" &&
+    typeof event.orderId === "string"
   );
 }
 
@@ -193,6 +209,67 @@ async function processMessage(body: string): Promise<ReservationResult> {
   return reserveInventory(event);
 }
 
+async function releaseInventory(event: InventoryReleaseRequested): Promise<void> {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.query<
+      Array<RowDataPacket & { status: string; result_json: string | object | null }>
+    >(
+      "SELECT status, result_json FROM inventory_order_reservations WHERE order_id = ? FOR UPDATE",
+      [event.orderId],
+    );
+    const reservation = rows[0];
+    if (!reservation) {
+      throw new Error(`Reservation for order ${event.orderId} was not found`);
+    }
+
+    if (reservation.status === "released") {
+      await connection.commit();
+      return;
+    }
+    if (reservation.status !== "reserved") {
+      throw new Error(
+        `Cannot release inventory for order ${event.orderId} in reservation status ${reservation.status}`,
+      );
+    }
+
+    const result = decodeStoredResult(reservation.result_json);
+    if (!result || result.status !== "reserved" || !Array.isArray(result.items)) {
+      throw new Error(`Reserved inventory details for order ${event.orderId} are missing`);
+    }
+
+    for (const item of result.items) {
+      if (
+        typeof item.productId !== "string" ||
+        typeof item.quantity !== "number" ||
+        !Number.isSafeInteger(item.quantity) ||
+        item.quantity <= 0
+      ) {
+        throw new Error(`Invalid reserved item for order ${event.orderId}`);
+      }
+      const [update] = await connection.execute<ResultSetHeader>(
+        "UPDATE inventory_items SET quantity = quantity + ? WHERE id = ?",
+        [item.quantity, item.productId],
+      );
+      if (update.affectedRows !== 1) {
+        throw new Error(`Inventory item ${item.productId} was not found`);
+      }
+    }
+
+    await connection.execute(
+      "UPDATE inventory_order_reservations SET status = 'released' WHERE order_id = ?",
+      [event.orderId],
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 async function consumeOrderEventsLoop(): Promise<void> {
   while (true) {
     try {
@@ -207,13 +284,22 @@ async function consumeOrderEventsLoop(): Promise<void> {
 
       for (const message of response.Messages ?? []) {
         if (!message.Body || !message.ReceiptHandle) continue;
-        const result = await processMessage(message.Body);
-        await sqs.send(
-          new SendMessageCommand({
-            QueueUrl: env.orderResultsQueueUrl,
-            MessageBody: JSON.stringify(result),
-          }),
-        );
+        const parsed: unknown = JSON.parse(message.Body);
+        let result: ReservationResult | null = null;
+        if (isInventoryReleaseRequested(parsed)) {
+          await releaseInventory(parsed);
+        } else {
+          result = await processMessage(message.Body);
+        }
+
+        if (result) {
+          await sqs.send(
+            new SendMessageCommand({
+              QueueUrl: env.orderResultsQueueUrl,
+              MessageBody: JSON.stringify(result),
+            }),
+          );
+        }
         await sqs.send(
           new DeleteMessageCommand({
             QueueUrl: env.inventoryRequestsQueueUrl,
