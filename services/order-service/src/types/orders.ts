@@ -4,7 +4,12 @@ export type Order = {
   orderId: string;
   customerId: string;
   items: OrderItem[];
-  status: "created" | "processing" | "shipped" | "delivered" | "cancelled";
+  status:
+    | "pending_inventory"
+    | "pending_payment"
+    | "confirmed"
+    | "inventory_rejected"
+    | "payment_failed";
   totalAmount: number;
 };
 

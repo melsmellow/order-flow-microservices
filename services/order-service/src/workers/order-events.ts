@@ -109,7 +109,7 @@ async function applyInventoryResult(
       }
       await connection.execute(
         "UPDATE orders SET status = ?, total_amount = ? WHERE id = ?",
-        ["confirmed", totalAmount, result.orderId],
+        ["pending_payment", totalAmount, result.orderId],
       );
     } else {
       await connection.execute(
