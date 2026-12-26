@@ -15,11 +15,13 @@ export const env = {
   port: Number(process.env.PORT ?? 3004),
   dbHost: process.env.DB_HOST ?? "127.0.0.1",
   dbPort: Number(process.env.DB_PORT ?? 3306),
-  dbName: process.env.DB_NAME ?? "orderflow_orders",
+  dbName: process.env.DB_NAME ?? "orderflow_payments",
+  orderDbName: process.env.ORDER_DB_NAME ?? "orderflow_orders",
   dbUser: required("DB_USER"),
   dbPassword: required("DB_PASSWORD"),
   jwtSecret,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "1h",
   awsRegion: process.env.AWS_REGION ?? "ap-southeast-1",
-  paymentRequestUrl: required("PAYMENT_REQUESTS_QUEUE_URL"),
+  orderResultsQueueUrl:
+    process.env.ORDER_RESULTS_QUEUE_URL ?? required("ORDER_RESULTS_QUEUE_URL"),
 };

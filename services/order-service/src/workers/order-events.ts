@@ -22,6 +22,13 @@ type InventoryReservationResult = {
   reason?: string;
 };
 
+type PaymentResult = {
+  eventType: "PaymentResult";
+  orderId: string;
+  status: "success" | "failure";
+  error?: string;
+};
+
 const sqs = new SQSClient({ region: env.awsRegion });
 const delay = (milliseconds: number) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -64,6 +71,36 @@ function isInventoryResult(value: unknown): value is InventoryReservationResult 
     result.eventType === "InventoryReservationResult" &&
     typeof result.orderId === "string" &&
     (result.status === "reserved" || result.status === "rejected")
+  );
+}
+
+function isPaymentResult(value: unknown): value is PaymentResult {
+  if (typeof value !== "object" || value === null) return false;
+  const result = value as Record<string, unknown>;
+  return (
+    result.eventType === "PaymentResult" &&
+    typeof result.orderId === "string" &&
+    (result.status === "success" || result.status === "failure")
+  );
+}
+
+async function applyPaymentResult(result: PaymentResult): Promise<void> {
+  const orderStatus = result.status === "success" ? "confirmed" : "payment_failed";
+  const [update] = await pool.execute(
+    "UPDATE orders SET status = ? WHERE id = ? AND status = 'pending_payment'",
+    [orderStatus, result.orderId],
+  );
+
+  if ((update as { affectedRows: number }).affectedRows > 0) return;
+
+  const [orders] = await pool.query<Array<RowDataPacket & { status: string }>>(
+    "SELECT status FROM orders WHERE id = ?",
+    [result.orderId],
+  );
+  if (orders[0]?.status === orderStatus) return;
+  if (!orders[0]) throw new Error(`Order ${result.orderId} was not found`);
+  throw new Error(
+    `Cannot apply payment result for order ${result.orderId} in status ${orders[0].status}`,
   );
 }
 
@@ -142,11 +179,13 @@ async function consumeResultsLoop(): Promise<void> {
       for (const message of response.Messages ?? []) {
         if (!message.Body || !message.ReceiptHandle) continue;
         const parsed: unknown = JSON.parse(message.Body);
-        if (!isInventoryResult(parsed)) {
-          throw new Error("Invalid inventory result message");
+        if (isInventoryResult(parsed)) {
+          await applyInventoryResult(parsed);
+        } else if (isPaymentResult(parsed)) {
+          await applyPaymentResult(parsed);
+        } else {
+          throw new Error("Invalid order result message");
         }
-
-        await applyInventoryResult(parsed);
         await sqs.send(
           new DeleteMessageCommand({
             QueueUrl: env.orderResultsQueueUrl,
@@ -155,7 +194,7 @@ async function consumeResultsLoop(): Promise<void> {
         );
       }
     } catch (error) {
-      console.error("Failed to consume inventory result:", error);
+      console.error("Failed to consume order result:", error);
       await delay(3000);
     }
   }

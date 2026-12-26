@@ -3,7 +3,8 @@ import express from "express";
 import helmet from "helmet";
 import { pool } from "./db/pool.js";
 export const app = express();
-// import { requireAuth } from "./middleware/auth.js";
+import { requireAuth } from "./middleware/auth.js";
+import paymentRoutes from "./routes/payment.js";
 
 app.use(helmet());
 app.use(cors());
@@ -19,3 +20,5 @@ app.get("/health", async (_request, response) => {
       .json({ status: "unavailable", service: "payment-service" });
   }
 });
+
+app.use("/api/payments", requireAuth, paymentRoutes);
