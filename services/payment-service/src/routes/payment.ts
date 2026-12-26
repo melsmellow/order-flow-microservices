@@ -65,8 +65,16 @@ router.post(
       return;
     }
 
-    const [orderRows] = await orderPool.query<RowDataPacket[]>(
-      "SELECT id FROM orders WHERE id = ? AND customerId = ? LIMIT 1",
+    const [orderRows] = await orderPool.query<
+      Array<
+        RowDataPacket & {
+          id: string;
+          status: string;
+          total_amount: string | number;
+        }
+      >
+    >(
+      "SELECT id, status, total_amount FROM orders WHERE id = ? AND customerId = ? LIMIT 1",
       [orderId, customerId],
     );
 
@@ -75,8 +83,21 @@ router.post(
       return;
     }
 
-    if (orderRows[0].status !== "pending_payment") {
-      response.status(400).json({ error: "Payment already processed." });
+    if (
+      orderRows[0].status !== "pending_payment" &&
+      orderRows[0].status !== "payment_failed"
+    ) {
+      response.status(409).json({ error: "Order is not awaiting payment." });
+      return;
+    }
+
+    if (
+      Math.round(Number(orderRows[0].total_amount) * 100) !==
+      Math.round(amount * 100)
+    ) {
+      response
+        .status(400)
+        .json({ error: "Payment amount does not match the order total." });
       return;
     }
 
