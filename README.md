@@ -42,6 +42,8 @@ flowchart LR
 
 The four schemas are separate logical MySQL databases. Locally, they run in one MySQL 8.4 container; this is not four separate database servers.
 
+The editable draw.io for the **current** local-plus-AWS system is [docs/architecture/orderflow-current-system.drawio](docs/architecture/orderflow-current-system.drawio). Separate AWS service diagrams and the proposed full deployment view are in [docs/architecture](docs/architecture/README.md); those use official AWS Architecture Icons and are labeled as target designs.
+
 ### Services
 
 | Service | Port | Owns | Main responsibility |
