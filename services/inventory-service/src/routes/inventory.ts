@@ -171,7 +171,7 @@ router.post(
 router.get("/image-url/:sku", requireAuth, async (request, response) => {
   try {
     const [rows] = await pool.query<InventoryImageRow[]>(
-      "SELECT image_key FROM inventory_items WHERE sku = ?",
+      "SELECT image_url AS image_key FROM inventory_items WHERE sku = ?",
       [request.params.sku],
     );
     if (rows.length === 0) {
@@ -195,7 +195,7 @@ router.get("/list", requireAuth, async (_request, response) => {
   console.log("Fetching inventory items...");
   try {
     const [rows] = await pool.query(
-      "SELECT id, sku, name, quantity, price, status, image_url, image_name FROM inventory_items",
+      "SELECT id, sku, name, quantity, price, status, image_url AS image_key, image_name FROM inventory_items",
     );
     response.json({ inventory_items: rows });
   } catch (error) {
@@ -243,7 +243,7 @@ router.get("/lookup/:sku", requireAuth, async (request, response) => {
 
   try {
     const [rows] = await pool.query(
-      "SELECT id, sku, name, quantity, price, status, image_key, image_name FROM inventory_items WHERE sku = ?",
+      "SELECT id, sku, name, quantity, price, status, image_url AS image_key, image_name FROM inventory_items WHERE sku = ?",
       [sku],
     );
 

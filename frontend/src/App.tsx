@@ -34,6 +34,8 @@ type InventoryItem = {
   quantity: number;
   price: number | string;
   status: string;
+  image_key?: string | null;
+  imageUrl?: string;
 };
 type OrderItem = { id: string; sku: string; quantity: number; price: number };
 type Order = {
@@ -165,7 +167,22 @@ export default function App() {
         "/api/inventory/list",
         { token: authToken },
       );
-      setItems(result.inventory_items);
+      const withImages = await Promise.all(
+        result.inventory_items.map(async (item) => {
+          if (!item.image_key) return item;
+          try {
+            const image = await callApi<{ imageUrl: string }>(
+              API.inventory,
+              `/api/inventory/image-url/${encodeURIComponent(item.sku)}`,
+              { token: authToken },
+            );
+            return { ...item, imageUrl: image.imageUrl };
+          } catch {
+            return item;
+          }
+        }),
+      );
+      setItems(withImages);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load inventory.");
     } finally {
@@ -433,7 +450,7 @@ export default function App() {
           <section className="orders-section" id="orders"><div className="section-heading"><div><div className="eyebrow">YOUR ACTIVITY</div><h2>Recent orders</h2><p>Orders associated with your signed-in account.</p></div><button className="outline-button small" onClick={() => token && loadOrders(token)}><RefreshCw size={14} /> Refresh</button></div>{orders.length === 0 ? <div className="orders-empty">No orders yet. Your order history will appear here after checkout.</div> : <div className="orders-list">{orders.map((entry) => { const status = statusInfo[entry.status]; return <button className={`order-history-row ${orderId === entry.orderId ? "selected" : ""}`} key={entry.orderId} onClick={() => openOrder(entry.orderId)}><span className={`history-mark tone-${status?.tone ?? "blue"}`}>{entry.status === "confirmed" ? <Check size={15} /> : entry.status === "pending_inventory" || entry.status === "pending_payment" ? <Clock3 size={15} /> : <CircleAlert size={15} />}</span><span className="history-main"><strong>Order {entry.orderId.slice(0, 8).toUpperCase()}</strong><small>{new Date(entry.createdAt).toLocaleString()}</small></span><span className={`history-status status-${status?.tone ?? "blue"}`}>{status?.title ?? entry.status}</span><strong className="history-total">{money.format(Number(entry.totalAmount))}</strong><ArrowRight size={15} className="history-arrow" /></button>; })}</div>}</section>
 
           <section className="catalog-section" id="catalog"><div className="section-heading"><div><div className="eyebrow">THE CATALOG</div><h2>Made for the everyday</h2><p>Inventory and pricing come from the Inventory service.</p></div><div className="catalog-controls"><span className="stock-indicator"><i /> {items.length} products in inventory</span><button className="outline-button small" onClick={() => token && loadInventory(token)}><RefreshCw size={14} /> Refresh</button></div></div>
-            {loadingItems && items.length === 0 ? <div className="catalog-loading"><LoaderCircle className="spin" size={20} /> Loading products from inventory...</div> : items.length === 0 ? <div className="catalog-empty"><PackageCheck size={22} /><strong>No products yet</strong><span>Add inventory through the Inventory service, then refresh this page.</span></div> : <div className="product-grid">{items.map((item, index) => { const inCart = cart.find((line) => line.sku === item.sku)?.quantity ?? 0; const available = Math.max(0, item.quantity - inCart); const swatch = ["swatch-lilac", "swatch-amber", "swatch-mint", "swatch-coral", "swatch-blue"][index % 5]; return <article className="product-card" key={item.id}><div className={`product-art ${swatch}`}><span className="product-category">OBJECTS / {String(index + 1).padStart(2, "0")}</span><div className="product-shape"><div className="shape-inner" /><span className="shape-glint" /></div><span className="art-corner">OF.</span></div><div className="product-info"><div className="product-name-row"><h3>{item.name}</h3><span className={`stock-tag ${available > 0 ? "available" : "unavailable"}`}>{available > 0 ? "IN STOCK" : "SOLD OUT"}</span></div><div className="product-sku">SKU {item.sku}</div><div className="product-buy-row"><strong>{money.format(Number(item.price))}</strong>{inCart > 0 ? <div className="quantity-control"><button onClick={() => changeCart(item.sku, -1)} aria-label={`Remove one ${item.name}`}><Minus size={14} /></button><span>{inCart}</span><button onClick={() => changeCart(item.sku, 1)} disabled={available <= 0} aria-label={`Add one ${item.name}`}><Plus size={14} /></button></div> : <button className="add-button" onClick={() => changeCart(item.sku, 1)} disabled={available <= 0}><Plus size={15} /> Add</button>}</div><div className="stock-note">{item.quantity} units available</div></div></article>; })}</div>}
+            {loadingItems && items.length === 0 ? <div className="catalog-loading"><LoaderCircle className="spin" size={20} /> Loading products from inventory...</div> : items.length === 0 ? <div className="catalog-empty"><PackageCheck size={22} /><strong>No products yet</strong><span>Add inventory through the Inventory service, then refresh this page.</span></div> : <div className="product-grid">{items.map((item, index) => { const inCart = cart.find((line) => line.sku === item.sku)?.quantity ?? 0; const available = Math.max(0, item.quantity - inCart); const swatch = ["swatch-lilac", "swatch-amber", "swatch-mint", "swatch-coral", "swatch-blue"][index % 5]; return <article className="product-card" key={item.id}><div className={`product-art ${swatch} ${item.imageUrl ? "has-photo" : ""}`}><span className="product-category">OBJECTS / {String(index + 1).padStart(2, "0")}</span><div className="product-shape"><div className="shape-inner" /><span className="shape-glint" /></div>{item.imageUrl && <img className="product-photo" src={item.imageUrl} alt={item.name} loading="lazy" onError={(event) => { event.currentTarget.style.display = "none"; event.currentTarget.parentElement?.classList.remove("has-photo"); }} />}<span className="art-corner">OF.</span></div><div className="product-info"><div className="product-name-row"><h3>{item.name}</h3><span className={`stock-tag ${available > 0 ? "available" : "unavailable"}`}>{available > 0 ? "IN STOCK" : "SOLD OUT"}</span></div><div className="product-sku">SKU {item.sku}</div><div className="product-buy-row"><strong>{money.format(Number(item.price))}</strong>{inCart > 0 ? <div className="quantity-control"><button onClick={() => changeCart(item.sku, -1)} aria-label={`Remove one ${item.name}`}><Minus size={14} /></button><span>{inCart}</span><button onClick={() => changeCart(item.sku, 1)} disabled={available <= 0} aria-label={`Add one ${item.name}`}><Plus size={14} /></button></div> : <button className="add-button" onClick={() => changeCart(item.sku, 1)} disabled={available <= 0}><Plus size={15} /> Add</button>}</div><div className="stock-note">{item.quantity} units available</div></div></article>; })}</div>}
           </section>
 
           <footer className="page-footer"><span><span className="brand-mark mini"><Sparkles size={12} /></span> Orderflow sandbox</span><span>Auth <b>3001</b> · Inventory <b>3002</b> · Orders <b>3003</b> · Payments <b>3004</b></span></footer>
