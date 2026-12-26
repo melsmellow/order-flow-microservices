@@ -192,9 +192,10 @@ router.get("/image-url/:sku", requireAuth, async (request, response) => {
 });
 
 router.get("/list", requireAuth, async (_request, response) => {
+  console.log("Fetching inventory items...");
   try {
     const [rows] = await pool.query(
-      "SELECT id, sku, name, quantity, status, image_key, image_name FROM inventory_items",
+      "SELECT id, sku, name, quantity, price, status, image_url, image_name FROM inventory_items",
     );
     response.json({ inventory_items: rows });
   } catch (error) {
