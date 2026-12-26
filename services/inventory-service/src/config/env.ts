@@ -23,4 +23,5 @@ export const env = {
   awsRegion: process.env.AWS_REGION ?? "ap-southeast-1",
   inventoryRequestsQueueUrl: required("INVENTORY_REQUESTS_QUEUE_URL"),
   orderResultsQueueUrl: required("ORDER_RESULTS_QUEUE_URL"),
+  s3Bucket: process.env.AWS_S3_BUCKET ?? "order-flow-microservice-bucket",
 };

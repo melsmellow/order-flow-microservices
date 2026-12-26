@@ -1,10 +1,18 @@
 // create a new inventory item
 import { Router } from "express";
+import type { RequestHandler } from "express";
 import type { RowDataPacket } from "mysql2";
 import { pool } from "../db/pool.js";
-import { ResultSetHeader } from "mysql2";
+import type { ResultSetHeader } from "mysql2";
 import { randomUUID } from "node:crypto";
+import multer, { MulterError } from "multer";
 import { requireAuth } from "../middleware/auth.js";
+import {
+  allowedImageTypes,
+  deleteImage,
+  generateDownloadUrl,
+  uploadImage,
+} from "../services/s3.service.js";
 
 const router = Router();
 
@@ -12,67 +20,181 @@ type InventoryQuantityRow = RowDataPacket & {
   quantity: number;
 };
 
-router.post("/create", requireAuth, async (request, response) => {
-  const { sku, name, quantity, price } = request.body;
+type InventoryImageRow = RowDataPacket & {
+  image_key: string | null;
+};
 
-  // Validate the request body
-  if (
-    typeof sku !== "string" ||
-    typeof name !== "string" ||
-    typeof quantity !== "number" ||
-    quantity < 0 ||
-    typeof price !== "number" ||
-    price < 0
-  ) {
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (_request, file, callback) => {
+    if (!allowedImageTypes.has(file.mimetype)) {
+      callback(new Error("Only JPEG, PNG, and WebP images are supported."));
+      return;
+    }
+    callback(null, true);
+  },
+});
+
+const parseImageUpload: RequestHandler = (request, response, next) => {
+  imageUpload.single("file")(request, response, (error: unknown) => {
+    if (!error) {
+      next();
+      return;
+    }
+
+    if (error instanceof MulterError && error.code === "LIMIT_FILE_SIZE") {
+      response.status(413).json({ error: "Image must be 10 MB or smaller." });
+      return;
+    }
     response.status(400).json({
-      error:
-        "Invalid request body. Ensure SKU and name are strings and quantity and price are non-negative numbers.",
+      error: error instanceof Error ? error.message : "Invalid image upload.",
     });
-    return;
-  }
+  });
+};
 
-  console.log("Checking for duplicate name or SKU:", name, sku);
-  const isDuplicateNameOrSku: any[] = await pool.query(
-    "SELECT COUNT(*) AS count FROM inventory_items WHERE name = ? OR sku = ?",
-    [name, sku],
-  );
+router.post(
+  "/create",
+  requireAuth,
+  parseImageUpload,
+  async (request, response) => {
+    const {
+      sku,
+      name,
+      quantity: rawQuantity,
+      price: rawPrice,
+    } = request.body ?? {};
+    const quantity =
+      typeof rawQuantity === "string" ? Number(rawQuantity) : rawQuantity;
+    const price = typeof rawPrice === "string" ? Number(rawPrice) : rawPrice;
 
-  if (isDuplicateNameOrSku[0][0].count > 0) {
-    response.status(400).json({
-      error: "An inventory item with this name or SKU already exists.",
-    });
-    return;
-  }
+    console.log("test");
+    if (
+      (typeof rawQuantity === "string" && rawQuantity.trim().length === 0) ||
+      (typeof rawPrice === "string" && rawPrice.trim().length === 0) ||
+      typeof sku !== "string" ||
+      sku.trim().length === 0 ||
+      typeof name !== "string" ||
+      name.trim().length === 0 ||
+      typeof quantity !== "number" ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 0 ||
+      typeof price !== "number" ||
+      !Number.isFinite(price) ||
+      price < 0
+    ) {
+      response.status(400).json({
+        error:
+          "Provide SKU and name strings, a non-negative integer quantity, and a non-negative price.",
+      });
+      return;
+    }
+    if (!request.file) {
+      response.status(400).json({
+        error: "Attach an image using the multipart field named 'file'.",
+      });
+      return;
+    }
 
-  const id = randomUUID();
+    const imageName =
+      request.file.originalname
+        .replaceAll("\\", "/")
+        .split("/")
+        .pop()
+        ?.trim() ?? "";
+
+    console.log("imageName", imageName);
+    if (!imageName || imageName.length > 128) {
+      response.status(400).json({
+        error: "Image filename must be between 1 and 128 characters.",
+      });
+      return;
+    }
+
+    try {
+      const [existing] = await pool.query<RowDataPacket[]>(
+        "SELECT id FROM inventory_items WHERE name = ? OR sku = ? LIMIT 1",
+        [name.trim(), sku.trim()],
+      );
+      if (existing.length > 0) {
+        response.status(409).json({
+          error: "An inventory item with this name or SKU already exists.",
+        });
+        return;
+      }
+    } catch (error) {
+      console.error("Failed to check for duplicate inventory item:", error);
+      response.status(500).json({ error: "Failed to create inventory item." });
+      return;
+    }
+
+    const id = randomUUID();
+    let imageKey: string | undefined;
+    try {
+      imageKey = await uploadImage(request.file.buffer, request.file.mimetype);
+      await pool.execute<ResultSetHeader>(
+        "INSERT INTO inventory_items (id, sku, name, quantity, price, image_url, image_name) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [id, sku.trim(), name.trim(), quantity, price, imageKey, imageName],
+      );
+
+      response.status(201).json({
+        inventory_item: {
+          id,
+          sku: sku.trim(),
+          name: name.trim(),
+          quantity,
+          price,
+          image_key: imageKey,
+          image_name: imageName,
+          status: quantity > 0 ? "in_stock" : "out_of_stock",
+        },
+      });
+    } catch (error) {
+      console.error("Error during inventory item creation:", error);
+      if (imageKey) {
+        try {
+          await deleteImage(imageKey);
+        } catch (cleanupError) {
+          console.error(
+            "Failed to remove S3 image after inventory creation failed:",
+            cleanupError,
+          );
+        }
+      }
+      response.status(500).json({
+        error: "Failed to upload the image or create inventory item.",
+      });
+    }
+  },
+);
+
+router.get("/image-url/:sku", requireAuth, async (request, response) => {
   try {
-    await pool.execute<ResultSetHeader>(
-      "INSERT INTO inventory_items (id, sku, name, quantity, price) VALUES (?, ?, ?, ?, ?)",
-      [id, sku, name, quantity, price],
+    const [rows] = await pool.query<InventoryImageRow[]>(
+      "SELECT image_key FROM inventory_items WHERE sku = ?",
+      [request.params.sku],
     );
+    if (rows.length === 0) {
+      response.status(404).json({ error: "Inventory item not found." });
+      return;
+    }
+    if (!rows[0].image_key) {
+      response.status(404).json({ error: "Inventory item has no image." });
+      return;
+    }
 
-    response.status(201).json({
-      inventory_item: {
-        id,
-        sku,
-        name,
-        quantity,
-        price,
-        status: quantity > 0 ? "in_stock" : "out_of_stock",
-      },
-    });
+    const imageUrl = await generateDownloadUrl(rows[0].image_key);
+    response.json({ imageUrl, expiresInSeconds: 300 });
   } catch (error) {
-    console.log("Error during inventory item creation:", error);
-    response.status(500).json({
-      error: "Failed to create inventory item.",
-    });
+    console.error("Failed to generate S3 image URL:", error);
+    response.status(500).json({ error: "Failed to get inventory image." });
   }
 });
 
 router.get("/list", requireAuth, async (_request, response) => {
   try {
     const [rows] = await pool.query(
-      "SELECT id, sku, name, quantity, status FROM inventory_items",
+      "SELECT id, sku, name, quantity, status, image_key, image_name FROM inventory_items",
     );
     response.json({ inventory_items: rows });
   } catch (error) {
@@ -120,7 +242,7 @@ router.get("/lookup/:sku", requireAuth, async (request, response) => {
 
   try {
     const [rows] = await pool.query(
-      "SELECT id, sku, name, quantity, price, status FROM inventory_items WHERE sku = ?",
+      "SELECT id, sku, name, quantity, price, status, image_key, image_name FROM inventory_items WHERE sku = ?",
       [sku],
     );
 
