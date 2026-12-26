@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1050" viewBox="0 0 1600 1050" role="img" aria-labelledby="title desc">
+  <title id="title">Orderflow target AWS deployment architecture</title>
+  <desc id="desc">A proposed AWS deployment with CloudFront and S3 for the frontend, an application load balancer routing to four ECS Fargate microservices, Amazon RDS for MySQL, Amazon SQS queues and dead letter queues, S3 product images, Secrets Manager, and CloudWatch.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#56766a"/></marker>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#5376a2"/></marker>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#153c2c" flood-opacity=".08"/></filter>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#24342d}.title{font-size:30px;font-weight:700;letter-spacing:-.5px}.subtitle{font-size:14px;fill:#708078}.section{font-size:12px;font-weight:700;letter-spacing:1.4px;fill:#62776c}.service{font-size:16px;font-weight:700}.small{font-size:12px;fill:#64746b}.tiny{font-size:10px;fill:#78877e}.line{fill:none;stroke:#6b8c7c;stroke-width:2;marker-end:url(#arrow)}.api{fill:none;stroke:#5b7fa7;stroke-width:2.3;marker-end:url(#arrow-blue)}.dashed{fill:none;stroke:#85938a;stroke-width:1.7;stroke-dasharray:7 6;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1600" height="1050" fill="#f7f9f6"/>
+  <text x="64" y="65" class="title">Orderflow · AWS deployment target</text>
+  <text x="64" y="92" class="subtitle">Proposed hosting topology for the current microservices and saga flow · not yet provisioned</text>
+  <rect x="1260" y="43" width="276" height="34" rx="17" fill="#fff3d8" stroke="#edd8a6"/><text x="1398" y="65" text-anchor="middle" font-size="11" font-weight="700" fill="#946d29">TARGET DESIGN · AWS SERVICES</text>
+
+  <!-- Client edge and static frontend -->
+  <rect x="62" y="131" width="1476" height="190" rx="18" fill="#fff" stroke="#e4eae5"/>
+  <text x="88" y="161" class="section">PUBLIC EDGE · STATIC FRONTEND AND API ENTRY</text>
+  <rect x="91" y="188" width="139" height="88" rx="12" fill="#f6f8f5" stroke="#e2e8e2"/>
+  <circle cx="127" cy="222" r="13" fill="#e4eee4"/><path d="M120 220h14M127 213v18" stroke="#477256" stroke-width="2" stroke-linecap="round"/><text x="149" y="218" class="service">Browser</text><text x="149" y="239" class="tiny">customer UI</text>
+  <path d="M232 232H296" class="api"/>
+  <rect x="305" y="180" width="204" height="106" rx="12" fill="#f3f8fc" stroke="#d8e5f0" filter="url(#shadow)"/>
+  <image href="icons/amazon-cloudfront.svg" x="319" y="193" width="60" height="60"/><text x="387" y="216" class="service">Amazon CloudFront</text><text x="387" y="238" class="small">TLS · static + API paths</text><text x="387" y="258" class="tiny">/ → frontend · /api/* → ALB</text>
+  <path d="M510 207H575" class="line"/><text x="542" y="196" text-anchor="middle" class="tiny">static assets</text>
+  <rect x="584" y="180" width="209" height="106" rx="12" fill="#fff9ee" stroke="#f0dfbd" filter="url(#shadow)"/>
+  <image href="icons/amazon-s3.svg" x="597" y="193" width="60" height="60"/><text x="664" y="216" class="service">Frontend S3 bucket</text><text x="664" y="238" class="small">private origin via OAC</text><text x="664" y="258" class="tiny">built React/Vite assets</text>
+  <path d="M510 258H845V262" class="api"/>
+  <rect x="846" y="180" width="232" height="106" rx="12" fill="#f6f8f5" stroke="#dfe7df" filter="url(#shadow)"/>
+  <image href="icons/elastic-load-balancing.svg" x="860" y="194" width="58" height="58"/><text x="926" y="216" class="service">Application Load Balancer</text><text x="926" y="239" class="small">HTTPS · path routing</text><text x="926" y="259" class="tiny">/auth · /inventory · /orders · /payments</text>
+  <text x="1120" y="210" class="small">CloudFront origin</text><text x="1120" y="231" class="small">for API requests</text>
+
+  <!-- VPC -->
+  <rect x="62" y="350" width="1476" height="613" rx="20" fill="#f0f6f3" stroke="#9eb8aa" stroke-width="1.5"/>
+  <rect x="81" y="337" width="216" height="29" rx="14" fill="#2f6952"/><text x="189" y="357" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">AWS VPC · PRIVATE APPLICATION</text>
+  <rect x="89" y="387" width="910" height="300" rx="15" fill="#fff" stroke="#d8e4dc"/>
+  <text x="111" y="416" class="section">ECS FARGATE SERVICES · PRIVATE SUBNETS</text>
+  <image href="icons/amazon-ecr.svg" x="842" y="393" width="43" height="43"/><text x="891" y="411" class="small">ECR images</text><text x="891" y="427" class="tiny">one task definition per service</text>
+
+  <path d="M962 286V371H540V435" class="api"/>
+  <rect x="121" y="449" width="193" height="180" rx="13" fill="#fbf8ff" stroke="#e2d9f1" filter="url(#shadow)"/>
+  <image href="icons/amazon-ecs.svg" x="138" y="468" width="56" height="56"/><image href="icons/aws-fargate.svg" x="198" y="468" width="48" height="48"/><text x="140" y="552" class="service">Auth service</text><text x="140" y="573" class="small">JWT · register/login</text><text x="140" y="595" class="tiny">ECS service · port 3001</text>
+  <rect x="337" y="449" width="193" height="180" rx="13" fill="#f4fbf5" stroke="#d5e8d6" filter="url(#shadow)"/>
+  <image href="icons/amazon-ecs.svg" x="354" y="468" width="56" height="56"/><image href="icons/aws-fargate.svg" x="414" y="468" width="48" height="48"/><text x="356" y="552" class="service">Inventory service</text><text x="356" y="573" class="small">stock · images · consumer</text><text x="356" y="595" class="tiny">ECS service · port 3002</text>
+  <rect x="553" y="449" width="193" height="180" rx="13" fill="#f3f8fc" stroke="#d7e4f0" filter="url(#shadow)"/>
+  <image href="icons/amazon-ecs.svg" x="570" y="468" width="56" height="56"/><image href="icons/aws-fargate.svg" x="630" y="468" width="48" height="48"/><text x="572" y="552" class="service">Order service</text><text x="572" y="573" class="small">saga · outbox · timeout</text><text x="572" y="595" class="tiny">ECS service · port 3003</text>
+  <rect x="769" y="449" width="193" height="180" rx="13" fill="#fff8ee" stroke="#f0dfc6" filter="url(#shadow)"/>
+  <image href="icons/amazon-ecs.svg" x="786" y="468" width="56" height="56"/><image href="icons/aws-fargate.svg" x="846" y="468" width="48" height="48"/><text x="788" y="552" class="service">Payment service</text><text x="788" y="573" class="small">user-triggered attempt</text><text x="788" y="595" class="tiny">ECS service · port 3004</text>
+  <path d="M314 526H337M530 526H553M746 526H769" stroke="#c5d2c9" stroke-width="1.4" stroke-dasharray="4 5"/>
+
+  <!-- Managed data and messaging -->
+  <rect x="1024" y="387" width="487" height="300" rx="15" fill="#fff" stroke="#d8e4dc"/>
+  <text x="1048" y="416" class="section">MANAGED DATA AND EVENTING</text>
+  <rect x="1052" y="444" width="201" height="103" rx="12" fill="#f4f8fc" stroke="#dce6f0"/>
+  <image href="icons/amazon-rds.svg" x="1064" y="455" width="58" height="58"/><text x="1129" y="478" class="service">Amazon RDS</text><text x="1129" y="499" class="small">MySQL · Multi-AZ</text><text x="1129" y="521" class="tiny">one schema per service</text>
+  <path d="M530 551H1018V497H1052" class="line"/><path d="M649 629V660H1018V512H1052" class="line"/><path d="M865 629V666H1008V525H1052" class="line"/>
+  <rect x="1272" y="444" width="209" height="103" rx="12" fill="#f3faf8" stroke="#d4e8df"/>
+  <image href="icons/amazon-sqs.svg" x="1283" y="455" width="58" height="58"/><text x="1348" y="478" class="service">Amazon SQS</text><text x="1348" y="499" class="small">requests + results</text><text x="1348" y="521" class="tiny">both with DLQ redrive</text>
+  <path d="M530 495H1269" class="line"/><path d="M746 477H1269" class="line"/><path d="M865 505H1269" class="line"/>
+  <text x="1062" y="585" class="small">Private DB security group</text><text x="1062" y="606" class="tiny">only application tasks can connect</text><text x="1285" y="585" class="small">Standard queues</text><text x="1285" y="606" class="tiny">visibility timeout · long polling</text>
+
+  <!-- Product media and operations -->
+  <rect x="89" y="713" width="414" height="211" rx="15" fill="#fff" stroke="#d8e4dc"/>
+  <text x="111" y="742" class="section">PRODUCT MEDIA</text>
+  <image href="icons/amazon-s3.svg" x="121" y="763" width="64" height="64"/><text x="197" y="789" class="service">Image S3 bucket</text><text x="197" y="811" class="small">private objects · presigned GET</text><text x="197" y="834" class="tiny">Inventory signs short-lived URLs</text><text x="121" y="883" class="tiny">Use a separate bucket from the static frontend origin.</text>
+  <path d="M433 629V740H307V763" class="line"/>
+
+  <rect x="526" y="713" width="456" height="211" rx="15" fill="#fff" stroke="#d8e4dc"/>
+  <text x="548" y="742" class="section">SECRETS AND OBSERVABILITY</text>
+  <image href="icons/aws-secrets-manager.svg" x="560" y="760" width="62" height="62"/><text x="633" y="785" class="service">Secrets Manager</text><text x="633" y="807" class="small">DB credentials · JWT signing secret</text>
+  <image href="icons/amazon-cloudwatch.svg" x="560" y="837" width="54" height="54"/><text x="633" y="860" class="service">CloudWatch Logs</text><text x="633" y="882" class="small">API logs · worker errors · alarms</text>
+  <path d="M314 603V697H576V760" class="dashed"/><path d="M746 603V694H591V760" class="dashed"/><path d="M865 603V693H607V760" class="dashed"/>
+  <path d="M314 629V862H560" class="dashed"/><path d="M746 629V872H560" class="dashed"/><path d="M865 629V879H560" class="dashed"/>
+
+  <rect x="1005" y="713" width="506" height="211" rx="15" fill="#fff" stroke="#d8e4dc"/>
+  <text x="1027" y="742" class="section">NETWORK AND RELEASE NOTES</text>
+  <circle cx="1034" cy="775" r="4" fill="#4d866b"/><text x="1047" y="779" class="small">ALB in public subnets; ECS tasks and RDS in private subnets.</text>
+  <circle cx="1034" cy="809" r="4" fill="#4d866b"/><text x="1047" y="813" class="small">Use VPC endpoints or NAT for AWS API access from private tasks.</text>
+  <circle cx="1034" cy="843" r="4" fill="#4d866b"/><text x="1047" y="847" class="small">ECR stores service images; ECS deploys one service per API.</text>
+  <circle cx="1034" cy="877" r="4" fill="#4d866b"/><text x="1047" y="881" class="small">Consider separate RDS instances if stronger DB isolation is needed.</text>
+  <text x="64" y="1006" class="tiny">Official AWS Architecture Icons · Fargate/ECS shown as a proposed container host; current services run on the host.</text>
+</svg>
