@@ -13,11 +13,18 @@ app.use(express.json({ limit: "16kb" }));
 app.get("/health", async (_request, response) => {
   try {
     await pool.query("SELECT 1");
-    response.json({ status: "ok", service: "auth-service" });
-  } catch {
-    response
-      .status(503)
-      .json({ status: "unavailable", service: "auth-service" });
+
+    response.json({
+      status: "ok",
+      service: "auth-service",
+    });
+  } catch (error) {
+    console.error("Database health check failed:", error);
+
+    response.status(503).json({
+      status: "unavailable",
+      service: "auth-service",
+    });
   }
 });
 
