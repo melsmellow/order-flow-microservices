@@ -1,8 +1,8 @@
-import { app } from './app.js';
-import { env } from './config/env.js';
-import { pool } from './db/pool.js';
+import { app } from "./app.js";
+import { env } from "./config/env.js";
+import { pool } from "./db/pool.js";
 
-const server = app.listen(env.port, () => {
+const server = app.listen(env.port, "0.0.0.0", () => {
   console.log(`auth-service listening on port ${env.port}`);
 });
 
@@ -13,5 +13,5 @@ function shutdown(signal: string): void {
   });
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));

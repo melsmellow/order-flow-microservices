@@ -1,5 +1,11 @@
-import mysql from 'mysql2/promise';
-import { env } from '../config/env.js';
+import mysql from "mysql2/promise";
+import fs from "node:fs";
+import path from "node:path";
+import { env } from "../config/env.js";
+
+const isLocalDatabase = ["127.0.0.1", "localhost", "::1", "mysql"].includes(
+  env.dbHost,
+);
 
 export const pool = mysql.createPool({
   host: env.dbHost,
@@ -7,9 +13,18 @@ export const pool = mysql.createPool({
   database: env.dbName,
   user: env.dbUser,
   password: env.dbPassword,
-  // Allow the local Docker-published MySQL endpoint to provide its RSA key.
-  // Remote hosts must use TLS or a configured trusted server key instead.
-  allowPublicKeyRetrieval: ['127.0.0.1', 'localhost', '::1'].includes(env.dbHost),
+
+  ...(isLocalDatabase
+    ? {
+        allowPublicKeyRetrieval: true,
+      }
+    : {
+        ssl: {
+          ca: fs.readFileSync(path.resolve("certs/global-bundle.pem"), "utf8"),
+          rejectUnauthorized: true,
+        },
+      }),
+
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,

@@ -7,9 +7,9 @@ export const pool = mysql.createPool({
   database: env.dbName,
   user: env.dbUser,
   password: env.dbPassword,
-  // Allow the local Docker-published MySQL endpoint to provide its RSA key.
+  // Allow trusted local MySQL endpoints (host loopback or the Compose service).
   // Remote hosts must use TLS or a configured trusted server key instead.
-  allowPublicKeyRetrieval: ["127.0.0.1", "localhost", "::1"].includes(
+  allowPublicKeyRetrieval: ["127.0.0.1", "localhost", "::1", "mysql"].includes(
     env.dbHost,
   ),
   waitForConnections: true,

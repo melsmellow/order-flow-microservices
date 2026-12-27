@@ -9,13 +9,13 @@ Central authentication API backed by the `orderflow_auth` MySQL database.
 3. Set `JWT_SECRET` to a random value of at least 32 characters. For example, generate one with `openssl rand -hex 32`.
 4. Start the service with `npm run dev`.
 
-The MySQL schema is in `infrastructure/docker/mysql/init/02-auth-schema.sql`. It is loaded automatically when MySQL initializes a fresh data volume. For an existing volume, apply it once with:
+The complete four-database schema is in `infrastructure/docker/mysql/init/01-orderflow-schema.sql`. It is loaded automatically when MySQL initializes a fresh data volume. For an existing volume, apply it with:
 
 ```sh
 cd ../..
 docker compose -f infrastructure/docker/mysql/docker-compose.yml exec -T mysql \
   sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" < /dev/stdin' \
-  < infrastructure/docker/mysql/init/02-auth-schema.sql
+  < infrastructure/docker/mysql/init/01-orderflow-schema.sql
 ```
 
 ## Endpoints

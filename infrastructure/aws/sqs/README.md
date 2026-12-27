@@ -12,9 +12,10 @@ order-service role needs `sqs:SendMessage` for the inventory request queue and
 `sqs:ReceiveMessage` and `sqs:DeleteMessage` for the order result queue. The
 inventory-service role needs the inverse permissions.
 
-Apply `infrastructure/docker/mysql/init/07-order-outbox.sql` to the existing
-MySQL instance before starting either service. The SQL file is also mounted as
-an initialization script for a fresh local MySQL volume.
+Apply `infrastructure/docker/mysql/init/01-orderflow-schema.sql` to the MySQL
+server before starting the services. It creates the current schemas for all
+four databases and is also mounted as an initialization script for a fresh
+local MySQL volume.
 
 SQS standard queues can redeliver messages, so both consumers persist
 idempotent results before deleting messages. Inspect and redrive messages in
