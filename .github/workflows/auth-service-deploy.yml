@@ -37,7 +37,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v6.3.1
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-northeast-1' }}
           role-session-name: github-auth-service-ecr-publish
 
       - name: Log in to Amazon ECR
