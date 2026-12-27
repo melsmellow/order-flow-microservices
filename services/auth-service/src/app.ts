@@ -1,10 +1,15 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { readFileSync } from "node:fs";
 import { pool } from "./db/pool.js";
 import authRouter from "./routes/auth.js";
 
 export const app = express();
+
+const packageJson = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
 
 app.use(helmet());
 app.use(cors());
@@ -17,6 +22,7 @@ app.get("/health", async (_request, response) => {
     response.json({
       status: "ok",
       service: "auth-service",
+      version: packageJson.version,
     });
   } catch (error) {
     console.error("Database health check failed:", error);

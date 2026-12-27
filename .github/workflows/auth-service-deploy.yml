@@ -1,6 +1,12 @@
-name: Publish auth service image
+name: Deploy auth service to ECS
 
 on:
+  push:
+    branches:
+      - master
+    paths:
+      - services/auth-service/**
+      - .github/workflows/auth-service-deploy.yml
   workflow_dispatch:
 
 permissions:
@@ -9,7 +15,7 @@ permissions:
 
 jobs:
   publish:
-    name: Build and push auth service to ECR
+    name: Build, publish, and deploy auth service
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -20,7 +26,7 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'ap-northeast-1' }}
-          role-session-name: github-auth-service-ecr-publish
+          role-session-name: github-auth-service-deploy
 
       - name: Log in to Amazon ECR
         id: ecr
@@ -40,3 +46,50 @@ jobs:
             ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY || 'orderflow-auth-service' }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Validate ECS deployment settings
+        env:
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+          ECS_TASK_DEFINITION: ${{ vars.ECS_TASK_DEFINITION }}
+        run: |
+          test -n "$ECS_CLUSTER" || { echo "Set the ECS_CLUSTER Actions variable"; exit 1; }
+          test -n "$ECS_SERVICE" || { echo "Set the ECS_SERVICE Actions variable"; exit 1; }
+          test -n "$ECS_TASK_DEFINITION" || { echo "Set the ECS_TASK_DEFINITION Actions variable to the task definition family or ARN"; exit 1; }
+
+      - name: Update ECS task definition and service
+        env:
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+          ECS_TASK_DEFINITION: ${{ vars.ECS_TASK_DEFINITION }}
+          ECS_CONTAINER_NAME: ${{ vars.ECS_CONTAINER_NAME || 'auth-service' }}
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY || 'orderflow-auth-service' }}:${{ github.sha }}
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "$ECS_TASK_DEFINITION" \
+            --query taskDefinition \
+            --output json > task-definition.json
+
+          jq --arg name "$ECS_CONTAINER_NAME" --arg image "$IMAGE" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                .compatibilities, .registeredAt, .registeredBy, .deregisteredAt, .tags)
+            | if any(.containerDefinitions[]; .name == $name)
+              then (.containerDefinitions[] | select(.name == $name).image) = $image
+              else error("Container \($name) not found in ECS task definition")
+              end
+          ' task-definition.json > rendered-task-definition.json
+
+          task_definition_arn=$(aws ecs register-task-definition \
+            --cli-input-json file://rendered-task-definition.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_SERVICE" \
+            --task-definition "$task_definition_arn" \
+            --force-new-deployment
+
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE"
